@@ -1778,6 +1778,10 @@ group = "software"
 name = "Simplify Summer 2027 list"
 urls = ["https://raw.githubusercontent.com/SimplifyJobs/Summer2027-Internships/dev/.github/scripts/listings.json", "https://raw.githubusercontent.com/SimplifyJobs/Summer2027-Internships/main/.github/scripts/listings.json"]
 
+[[list]]
+name = "vanshb03 Summer 2027 list"
+urls = ["https://raw.githubusercontent.com/vanshb03/Summer2027-Internships/dev/.github/scripts/listings.json"]
+
 [[getro]]
 name = "Space Capital job board"
 collection = 338

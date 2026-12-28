@@ -9,8 +9,10 @@ from __future__ import annotations
 import argparse
 import copy
 import datetime as dt
+import http.client
 import json
 import os
+import random
 import sys
 import time
 import tomllib
@@ -38,7 +40,7 @@ from jobfinder.notifications import (
     DiscordBotClient,
     notification_role_key,
 )
-from jobfinder.sources import fetch_all, fetch_description, github_list_revision
+from jobfinder.sources import fetch_all, fetch_description, github_list_revision, resolve_vansh_url
 from jobfinder.util import FetchError, job_key
 
 
@@ -737,6 +739,38 @@ def _monitor_source_health(
     }
 
 
+def _resolve_list_links(jobs, statuses, scope, max_age_days):
+    # Resolve before computing job keys so direct boards and feeds share IDs.
+    short_links = [
+        job for job in jobs
+        if str(job.get("url", "")).startswith("https://go.vansh.nyc/")
+        and is_target_job(job["title"], scope)
+        and is_united_states_job(job["location"], "")
+        and is_recent_posting(job["posted"], max_age_days=max_age_days)
+    ]
+    if not short_links:
+        return
+    # Rotate through large feeds across retries if the request budget expires.
+    random.shuffle(short_links)
+    deadline = time.monotonic() + 35
+
+    def resolve(job):
+        try:
+            if time.monotonic() < deadline:
+                job["url"] = resolve_vansh_url(job["url"])
+                return True
+        except (OSError, ValueError, FetchError, http.client.HTTPException):
+            pass
+        job["url"] = ""
+        return False
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        failed = {job["source"] for job, ok in zip(short_links, pool.map(resolve, short_links)) if not ok}
+    for status in statuses:
+        if status["name"] in failed:
+            status.update(ok=False, error="Unresolved short links, retrying list next scan")
+
+
 def _deduplicate(raw_jobs: list[dict[str, Any]], scope: str) -> dict[str, dict[str, Any]]:
     jobs: dict[str, dict[str, Any]] = {}
     for job in raw_jobs:
@@ -1014,6 +1048,7 @@ def execute(
         schedule_slot=schedule_slot,
         partition=seed_partition,
     )
+    _resolve_list_links(raw_jobs, source_status, scope, max_age_days)
     jobs_by_id = _deduplicate(raw_jobs, scope)
     if target_category is not None:
         return _execute_category_backfill(

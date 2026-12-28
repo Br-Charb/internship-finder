@@ -340,6 +340,17 @@ class ExecutionTests(unittest.TestCase):
         self.assertTrue(fields["Company"]["inline"])
         self.assertNotIn("Graduation", fields)
 
+    def test_short_links_share_direct_job_keys_and_retry_failures(self):
+        direct = {"title": "Software Engineer Intern", "url": "https://jobs.lever.co/acme/123"}
+        short = dict(direct, source="feed", location="Boston, MA", posted="")
+        jobs = [direct, dict(short, url="https://go.vansh.nyc/a"),
+                dict(short, url="https://go.vansh.nyc/b")]
+        statuses = [{"name": "feed", "ok": True}]
+        with patch.object(run, "resolve_vansh_url", side_effect=[direct["url"], OSError()]):
+            run._resolve_list_links(jobs, statuses, "internships", 14)
+        self.assertEqual(1, len(run._deduplicate(jobs, "internships")))
+        self.assertFalse(statuses[0]["ok"])
+
     @patch.object(run, "github_list_revision", return_value="same-sha")
     def test_unchanged_github_list_is_skipped(self, _revision):
         class RevisionState:

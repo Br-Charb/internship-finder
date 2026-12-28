@@ -9,9 +9,11 @@ It does not build or publish a website. Discord is the only presentation layer, 
 `sources.toml` is the single deployed source catalog. It currently contains:
 
 - 296 direct company career boards, including the supported Internmaxx company registry plus additional aerospace, defense, accounting, and major-technology sources
-- the Simplify internship list and a Getro job feed
+- the Simplify and vanshb03 Summer 2027 internship lists and a Getro job feed
 - optional USAJOBS support when API credentials are configured
 - Greenhouse, Lever, Ashby, SmartRecruiters, Rippling, Workday, Oracle, Eightfold, ClearCompany, and company-specific adapters
+
+Before enabling scheduled scans with the new feed, run a Lambda test event with `{"seed_only": true, "seed_sources": ["vanshb03 Summer 2027 list"]}` to baseline existing listings silently. Repeat if the feed reports unresolved links.
 
 The catalog's company-sector labels currently include 70 software, 46 AI, 34 quant, 27 fintech, 23 aerospace, 17 entertainment, 16 banking, 9 accounting, 7 chips/hardware, 4 health, 1 consulting, and 44 other direct sources. Accounting firms include PwC, EY, Deloitte, KPMG, BDO USA, Grant Thornton, Baker Tilly, Crowe, and Plante Moran. LinkedIn's own company internships are monitored separately; this does not scrape every job advertised by every company on LinkedIn. These labels are not routing limits: every posting from every source can be routed to any of the six Discord categories.
 

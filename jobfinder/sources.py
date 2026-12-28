@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import http.client
 import json
 import os
 import random
@@ -15,6 +16,7 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 from urllib.parse import quote, urlparse
 
 from .custom_sources import (
@@ -76,7 +78,7 @@ def fetch_simplify_list(src: dict) -> list[dict]:
     for item in data:
         if not item.get("active", True) or not item.get("is_visible", True):
             continue
-        terms = item.get("terms") or []
+        terms = item.get("terms") or item.get("season") or []
         season = ", ".join(terms) if isinstance(terms, list) else str(terms)
         locs = item.get("locations") or []
         jobs.append({
@@ -91,6 +93,24 @@ def fetch_simplify_list(src: dict) -> list[dict]:
             "sponsorship": item.get("sponsorship", ""),
         })
     return jobs
+
+
+@lru_cache(maxsize=4096)
+def resolve_vansh_url(url: str) -> str:
+    """Read only the shortener's redirect, without visiting the destination."""
+    connection = http.client.HTTPSConnection("go.vansh.nyc", timeout=4)
+    try:
+        connection.request("HEAD", urlparse(url).path)
+        response = connection.getresponse()
+        target = response.getheader("Location", "")
+        parsed = urlparse(target)
+        if (response.status not in (301, 302, 303, 307, 308)
+                or parsed.scheme != "https" or not parsed.hostname
+                or parsed.hostname == "go.vansh.nyc"):
+            raise FetchError(f"Invalid job redirect (HTTP {response.status})")
+        return strip_tracking(target)
+    finally:
+        connection.close()
 
 
 def github_list_revision(src: dict) -> str:
