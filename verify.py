@@ -7,7 +7,11 @@ import tomllib
 from pathlib import Path
 
 from jobfinder.match import is_target_job
-from jobfinder.sources import fetch_all
+from jobfinder.sources import (
+    fetch_all,
+    required_company_source_names,
+    untracked_required_companies,
+)
 
 
 ROOT = Path(__file__).resolve().parent
@@ -34,15 +38,24 @@ def main() -> int:
         action="store_true",
         help="return a failure code when a reachable source currently has zero jobs",
     )
+    parser.add_argument(
+        "--required",
+        action="store_true",
+        help="check every source that covers a company in required_companies",
+    )
     args = parser.parse_args()
 
     config = tomllib.loads((ROOT / "sources.toml").read_text(encoding="utf-8"))
+    untracked_companies = untracked_required_companies(config)
+    requested_names = set(args.only)
+    if args.required:
+        requested_names.update(required_company_source_names(config))
     jobs, statuses = fetch_all(
         config,
         tiers=set(args.tier or (1, 2, 3)),
-        only=set(args.only) or None,
+        only=requested_names or None,
     )
-    selected = {name.casefold() for name in args.only}
+    selected = {name.casefold() for name in requested_names}
     found_names = {str(status["name"]).casefold() for status in statuses}
     missing_names = sorted(name for name in selected if name not in found_names)
     eligible = sum(
@@ -61,9 +74,13 @@ def main() -> int:
         "total_jobs": len(jobs),
         "internship_style_jobs": eligible,
         "unknown_requested_names": missing_names,
+        "untracked_required_companies": untracked_companies,
     }
     print(json.dumps(summary, indent=2, sort_keys=True))
-    return 1 if failures or missing_names or (args.strict_zero and zero_sources) else 0
+    return 1 if (
+        failures or missing_names or untracked_companies
+        or (args.strict_zero and zero_sources)
+    ) else 0
 
 
 if __name__ == "__main__":

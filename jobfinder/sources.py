@@ -62,6 +62,60 @@ def _date_from_format(value, fmt: str) -> str:
         return ""
 
 
+def untracked_required_companies(cfg: dict) -> list[str]:
+    """Return required companies that have no configured live source.
+
+    A source can advertise alternate names with ``aliases``. Aggregate lists
+    can explicitly claim a company with ``tracked_companies``; this is useful
+    when a first-party site cannot be fetched reliably (currently Tesla).
+    """
+    covered: set[str] = set()
+
+    def remember(value) -> None:
+        normalized = re.sub(r"[^a-z0-9]+", " ", str(value).casefold()).strip()
+        if normalized:
+            covered.add(normalized)
+
+    for section, entries in cfg.items():
+        if section == "required_companies" or not isinstance(entries, list):
+            continue
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            if section not in {"list", "getro"}:
+                remember(entry.get("name"))
+                for alias in entry.get("aliases", []):
+                    remember(alias)
+            for name in entry.get("tracked_companies", []):
+                remember(name)
+
+    return [
+        str(name) for name in cfg.get("required_companies", [])
+        if re.sub(r"[^a-z0-9]+", " ", str(name).casefold()).strip() not in covered
+    ]
+
+
+def required_company_source_names(cfg: dict) -> set[str]:
+    """Return source task names that provide required-company coverage."""
+    normalize = lambda value: re.sub(  # noqa: E731 - compact local identity helper
+        r"[^a-z0-9]+", " ", str(value).casefold()
+    ).strip()
+    required = {normalize(name) for name in cfg.get("required_companies", [])}
+    source_names: set[str] = set()
+    for section, entries in cfg.items():
+        if section == "required_companies" or not isinstance(entries, list):
+            continue
+        for entry in entries:
+            if not isinstance(entry, dict) or not entry.get("name"):
+                continue
+            covered_names = list(entry.get("tracked_companies", []))
+            if section not in {"list", "getro"}:
+                covered_names.extend([entry["name"], *entry.get("aliases", [])])
+            if required.intersection(map(normalize, covered_names)):
+                source_names.add(str(entry["name"]))
+    return source_names
+
+
 # ------------------------------------------------------------ GitHub lists
 
 def fetch_simplify_list(src: dict) -> list[dict]:
@@ -328,11 +382,17 @@ def _workday_detail(host: str, tenant: str, site: str, path: str) -> dict:
     return data.get("jobPostingInfo") or {}
 
 
-def fetch_workday(host: str, site: str, company: str, max_pages: int = 10) -> list[dict]:
+def fetch_workday(
+    host: str,
+    site: str,
+    company: str,
+    max_pages: int = 10,
+    search_terms: tuple[str, ...] = ("intern", "internship", "co-op"),
+) -> list[dict]:
     tenant = host.split(".")[0]
     api = f"https://{host}/wday/cxs/{tenant}/{site}/jobs"
     postings, seen_paths = [], set()
-    for term in ("intern", "internship", "co-op"):
+    for term in search_terms:
         offset = 0
         for _ in range(max_pages):
             page = post_json(api, {"appliedFacets": {}, "limit": 20, "offset": offset,
@@ -499,10 +559,15 @@ def fetch_amazon(company: str) -> list[dict]:
             return out
 
 
-def fetch_microsoft(company: str, max_pages: int = 60) -> list[dict]:
+def fetch_microsoft(
+    company: str,
+    max_pages: int = 60,
+    queries: tuple[str, ...] = ("intern",),
+    required_title: str = "",
+) -> list[dict]:
     """Microsoft's public Eightfold PCSX API."""
     out, seen = [], set()
-    for term in ("intern", "internship"):
+    for term in queries:
         start = 0
         for _ in range(max_pages):
             data = get_json(
@@ -513,6 +578,9 @@ def fetch_microsoft(company: str, max_pages: int = 60) -> list[dict]:
             page = data.get("data", data)
             batch = page.get("positions") or []
             for job in batch:
+                title = str(job.get("name") or "").strip()
+                if required_title and required_title.casefold() not in title.casefold():
+                    continue
                 job_id = str(job.get("displayJobId") or job.get("id") or "")
                 if not job_id or job_id in seen:
                     continue
@@ -521,7 +589,7 @@ def fetch_microsoft(company: str, max_pages: int = 60) -> list[dict]:
                 position_id = str(job.get("id") or "")
                 out.append({
                     "company": company,
-                    "title": str(job.get("name") or "").strip(),
+                    "title": title,
                     "location": "; ".join(locations),
                     "url": f"https://jobs.careers.microsoft.com/careers/job/{position_id}" if position_id else "",
                     "source": f"{company} careers",
@@ -534,7 +602,137 @@ def fetch_microsoft(company: str, max_pages: int = 60) -> list[dict]:
             start += len(batch)
             if not batch or start >= int(page.get("count") or 0):
                 break
-            time.sleep(0.12)
+            time.sleep(0.35)
+    return out
+
+
+def _tiktok_location(city: dict | None) -> tuple[str, str]:
+    parts, country = [], ""
+    current = city or {}
+    while current:
+        name = str(current.get("en_name") or current.get("i18n_name") or "").strip()
+        if name and name not in parts:
+            parts.append(name)
+        if int(current.get("location_type") or 0) == 1:
+            country = name
+        current = current.get("parent") or {}
+    return ", ".join(parts), country
+
+
+def fetch_tiktok(company: str) -> list[dict]:
+    """TikTok's first-party careers API, narrowed to internship-like rows."""
+    url = "https://api.lifeattiktok.com/api/v1/public/supplier/search/job/posts"
+    headers = {
+        "website-path": "tiktok",
+        "Origin": "https://lifeattiktok.com",
+        "Referer": "https://lifeattiktok.com/",
+    }
+    data = post_json(
+        url,
+        {"keyword": "", "limit": 5000, "offset": 0},
+        headers=headers,
+        timeout=60,
+    )
+    rows = (data.get("data") or {}).get("job_post_list") or []
+    out = []
+    for job in rows:
+        title = str(job.get("title") or "").strip()
+        employment_type = str((job.get("recruit_type") or {}).get("en_name") or "")
+        if employment_type.casefold() != "intern" and not _INTERNISH.search(title):
+            continue
+        location, country = _tiktok_location(job.get("city_info"))
+        description = "\n\n".join(filter(None, [
+            str(job.get("description") or "").strip(),
+            "Requirements\n" + str(job.get("requirement") or "").strip()
+            if job.get("requirement") else "",
+        ]))
+        job_id = str(job.get("id") or "")
+        out.append({
+            "company": company,
+            "title": title,
+            "location": location,
+            "country": country,
+            "url": f"https://lifeattiktok.com/search/{job_id}" if job_id else "",
+            "source": f"{company} careers",
+            "posted": "",
+            "description": description,
+            "season_hint": "",
+            "employment_type": employment_type,
+            "source_job_id": str(job.get("code") or job_id),
+        })
+    return out
+
+
+_IBM_SOURCE_FIELDS = [
+    "title", "url", "body", "dcdate", "field_text_01", "field_keyword_05",
+    "field_keyword_08", "field_keyword_17", "field_keyword_18",
+    "field_keyword_19", "field_keyword_21",
+]
+
+
+def _fetch_ibm_query(query: dict, max_pages: int = 20) -> list[dict]:
+    endpoint = "https://www-api.ibm.com/search/api/v2"
+    out, page_size = [], 100
+    for page_number in range(max_pages):
+        data = post_json(endpoint, {
+            "appId": "careers",
+            "scopes": ["careers2"],
+            "query": query,
+            "lang": "zz",
+            "size": page_size,
+            "from": page_number * page_size,
+            "_source": _IBM_SOURCE_FIELDS,
+        }, timeout=60)
+        hits = data.get("hits") or {}
+        batch = hits.get("hits") or []
+        out.extend((hit.get("_source") or {}) for hit in batch)
+        total = hits.get("total") or {}
+        total_count = int(total.get("value") if isinstance(total, dict) else total or 0)
+        if not batch or len(out) >= total_count:
+            break
+    return out
+
+
+def fetch_ibm(company: str, related_companies: tuple[str, ...] = ()) -> list[dict]:
+    """IBM careers plus named acquired-company roles on the same live board."""
+    found: dict[str, tuple[dict, str]] = {}
+    for related in related_companies:
+        query = {"bool": {
+            "must": [{"match": {"title": related}}],
+            "filter": [{"exists": {"field": "title"}}],
+        }}
+        for job in _fetch_ibm_query(query):
+            job_id = str(job.get("field_text_01") or job.get("url") or "")
+            found[job_id] = (job, related)
+
+    internship_query = {"bool": {
+        "must": [],
+        "filter": [{"term": {"field_keyword_18": "Internship"}}],
+    }}
+    for job in _fetch_ibm_query(internship_query):
+        job_id = str(job.get("field_text_01") or job.get("url") or "")
+        found.setdefault(job_id, (job, company))
+
+    out = []
+    for job, job_company in found.values():
+        locations = job.get("field_keyword_21") or []
+        location = str(job.get("field_keyword_19") or "")
+        if not location and isinstance(locations, list):
+            location = "; ".join(map(str, locations))
+        out.append({
+            "company": job_company,
+            "title": str(job.get("title") or "").strip(),
+            "location": location,
+            "country": str(job.get("field_keyword_05") or ""),
+            "url": str(job.get("url") or ""),
+            "source": f"{job_company} careers",
+            "posted": _date_from_iso(job.get("dcdate")),
+            "description": html_to_text(job.get("body")),
+            "season_hint": "",
+            "employment_type": str(job.get("field_keyword_18") or ""),
+            "modality": str(job.get("field_keyword_17") or ""),
+            "source_job_id": str(job.get("field_text_01") or ""),
+        })
     return out
 
 
@@ -728,7 +926,10 @@ def fetch_all(
     for c in cfg.get("rippling", []):
         add(c, "Rippling", "api.rippling.com", lambda c=c: fetch_rippling(c["board"], c["name"]))
     for c in cfg.get("workday", []):
-        add(c, "Workday", c["host"], lambda c=c: fetch_workday(c["host"], c["site"], c["name"]))
+        add(c, "Workday", c["host"], lambda c=c: fetch_workday(
+            c["host"], c["site"], c["name"], int(c.get("max_pages", 10)),
+            tuple(c.get("search_terms", ("intern", "internship", "co-op"))),
+        ))
     for c in cfg.get("eightfold", []):
         add(c, "Eightfold", c["host"], lambda c=c: fetch_eightfold(
             c["host"], c["domain"], c["name"], str(c.get("query", "intern"))
@@ -739,13 +940,26 @@ def fetch_all(
     for c in cfg.get("amazon", []):
         add(c, "Amazon", "www.amazon.jobs", lambda c=c: fetch_amazon(c["name"]))
     for c in cfg.get("microsoft", []):
-        add(c, "Microsoft", "apply.careers.microsoft.com", lambda c=c: fetch_microsoft(c["name"]))
+        add(c, "Microsoft", "apply.careers.microsoft.com", lambda c=c: fetch_microsoft(
+            c["name"], int(c.get("max_pages", 60)),
+            tuple(c.get("queries", ("intern",))),
+            str(c.get("required_title", "")),
+        ))
+    for c in cfg.get("tiktok", []):
+        add(c, "TikTok careers", "api.lifeattiktok.com", lambda c=c: fetch_tiktok(c["name"]))
+    for c in cfg.get("ibm", []):
+        add(c, "IBM careers", "www-api.ibm.com", lambda c=c: fetch_ibm(
+            c["name"], tuple(c.get("related_companies", ()))
+        ))
     for c in cfg.get("netflix", []):
         add(c, "Netflix", "explore.jobs.netflix.net", lambda c=c: fetch_netflix(c["name"]))
     for c in cfg.get("oracle", []):
         oracle_host = c["tenant"] if "." in c["tenant"] else f"{c['tenant']}.fa.oraclecloud.com"
         add(c, "Oracle Recruiting Cloud", oracle_host,
-            lambda c=c: fetch_oracle(c["tenant"], c["site"], c["name"]))
+            lambda c=c: fetch_oracle(
+                c["tenant"], c["site"], c["name"], int(c.get("max_pages", 30)),
+                str(c.get("public_url_template", "")),
+            ))
     for c in cfg.get("sig", []):
         add(c, "SIG careers", "careers.sig.com", lambda c=c: fetch_sig(c["name"]))
     for c in cfg.get("uber", []):
@@ -790,7 +1004,8 @@ def fetch_all(
     # the exact same millisecond as other public clients.
     host_limits: dict[str, threading.BoundedSemaphore] = {}
     for _, _, _, _, host, _ in tasks:
-        host_limits.setdefault(host, threading.BoundedSemaphore(2))
+        concurrency = 1 if host == "apply.careers.microsoft.com" else 2
+        host_limits.setdefault(host, threading.BoundedSemaphore(concurrency))
 
     def run(task):
         label, kind, tier, group, host, fn = task

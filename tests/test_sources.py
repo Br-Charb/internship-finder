@@ -1,12 +1,38 @@
 import os
+import tomllib
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from jobfinder import sources
+from jobfinder.notifications import (
+    canonical_company,
+    load_company_names,
+    resolve_company,
+)
 from jobfinder.util import parse_ats_url
 
 
 class SourceAdapterTests(unittest.TestCase):
+    def test_every_required_company_can_be_subscribed(self):
+        catalog = Path(__file__).resolve().parents[1] / "sources.toml"
+        config = tomllib.loads(catalog.read_text(encoding="utf-8"))
+        names = load_company_names(catalog)
+        for company in config["required_companies"]:
+            self.assertIsNotNone(
+                resolve_company(canonical_company(company), names), company
+            )
+
+    def test_required_company_catalog_is_fully_covered(self):
+        catalog = Path(__file__).resolve().parents[1] / "sources.toml"
+        config = tomllib.loads(catalog.read_text(encoding="utf-8"))
+        self.assertEqual([], sources.untracked_required_companies(config))
+        required = config["required_companies"]
+        self.assertEqual(len(required), len({name.casefold() for name in required}))
+        source_names = sources.required_company_source_names(config)
+        self.assertIn("Tesla", config["required_companies"])
+        self.assertIn("Simplify Summer 2027 list", source_names)
+
     @patch.object(sources, "get_json", return_value={"sha": "abc123"})
     def test_github_list_revision(self, get_json):
         revision = sources.github_list_revision({
@@ -60,6 +86,59 @@ class SourceAdapterTests(unittest.TestCase):
         self.assertEqual(1, len(jobs))
         self.assertEqual("New York; Remote", jobs[0]["location"])
         self.assertEqual("rippling", parse_ats_url(jobs[0]["url"])["ats"])
+
+    @patch.object(sources, "post_json")
+    def test_tiktok_keeps_interns_and_builds_full_location(self, post_json):
+        post_json.return_value = {"data": {"job_post_list": [
+            {
+                "id": "123", "code": "A123", "title": "Software Engineer Intern",
+                "description": "Build things.", "requirement": "Be enrolled.",
+                "recruit_type": {"en_name": "Intern"},
+                "city_info": {
+                    "en_name": "San Jose", "location_type": 3,
+                    "parent": {"en_name": "California", "location_type": 2,
+                               "parent": {"en_name": "United States", "location_type": 1}},
+                },
+            },
+            {
+                "id": "456", "code": "A456", "title": "Senior Engineer",
+                "recruit_type": {"en_name": "Regular"},
+            },
+        ]}}
+        jobs = sources.fetch_tiktok("TikTok")
+        self.assertEqual(1, len(jobs))
+        self.assertEqual("San Jose, California, United States", jobs[0]["location"])
+        self.assertEqual("United States", jobs[0]["country"])
+        self.assertEqual("https://lifeattiktok.com/search/123", jobs[0]["url"])
+        self.assertIn("Requirements", jobs[0]["description"])
+        self.assertEqual("tiktok", post_json.call_args.kwargs["headers"]["website-path"])
+
+    @patch.object(sources, "get_json")
+    def test_microsoft_query_can_guard_github_titles(self, get_json):
+        get_json.return_value = {"data": {"count": 2, "positions": [
+            {"id": "1", "displayJobId": "1", "name": "GitHub Software Engineer",
+             "locations": ["Remote"]},
+            {"id": "2", "displayJobId": "2", "name": "Microsoft Software Engineer",
+             "locations": ["Redmond"]},
+        ]}}
+        jobs = sources.fetch_microsoft(
+            "GitHub", queries=("GitHub",), required_title="GitHub"
+        )
+        self.assertEqual(["GitHub Software Engineer"], [job["title"] for job in jobs])
+        self.assertIn("query=GitHub", get_json.call_args.args[0])
+
+    @patch.object(sources, "_fetch_ibm_query")
+    def test_ibm_labels_related_confluent_roles(self, fetch_query):
+        fetch_query.side_effect = [
+            [{"field_text_01": "c1", "title": "Confluent Software Engineer Intern",
+              "url": "https://careers.ibm.com/job/c1", "field_keyword_19": "Austin, US"}],
+            [{"field_text_01": "i1", "title": "IBM Developer Intern",
+              "url": "https://careers.ibm.com/job/i1", "field_keyword_18": "Internship"}],
+        ]
+        jobs = sources.fetch_ibm("IBM", ("Confluent",))
+        self.assertEqual({"Confluent", "IBM"}, {job["company"] for job in jobs})
+        confluent = next(job for job in jobs if job["company"] == "Confluent")
+        self.assertEqual("c1", confluent["source_job_id"])
 
     @patch.object(sources.time, "sleep")
     @patch.object(sources, "fetch_greenhouse", return_value=[])

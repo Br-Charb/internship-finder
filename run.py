@@ -38,9 +38,16 @@ from jobfinder.match import (
 from jobfinder.notifications import (
     CATEGORY_CHANNEL_ENV,
     DiscordBotClient,
+    canonical_company,
     notification_role_key,
 )
-from jobfinder.sources import fetch_all, fetch_description, github_list_revision, resolve_vansh_url
+from jobfinder.sources import (
+    fetch_all,
+    fetch_description,
+    github_list_revision,
+    resolve_vansh_url,
+    untracked_required_companies,
+)
 from jobfinder.util import FetchError, job_key
 
 
@@ -490,7 +497,7 @@ def deliver_job(
     token, guild_id, channel_id = bot_config
     try:
         role = state.notification_role(
-            guild_id, category.key, str(job.get("company") or "")
+            guild_id, category.key, canonical_company(str(job.get("company") or ""))
         )
     except Exception as error:
         # A subscription lookup must not suppress the underlying job alert.
@@ -1012,6 +1019,11 @@ def execute(
 ) -> dict[str, Any]:
     """Fetch, route, deliver, and persist one complete scan."""
     config = tomllib.loads(SOURCES_FILE.read_text(encoding="utf-8"))
+    missing_companies = untracked_required_companies(config)
+    if missing_companies:
+        raise ValueError(
+            "Required companies without an active source: " + ", ".join(missing_companies)
+        )
     scope = os.environ.get("JOB_SCOPE", "internships")
     description_limit = max(0, int(os.environ.get("MAX_DESCRIPTION_LOOKUPS", "100")))
     delivery_limit = max(1, int(os.environ.get("MAX_JOBS_PER_RUN", "40")))

@@ -3,6 +3,25 @@
 # Refresh manually with: python scripts/import-internmaxx.py
 # tier 1 = every 5 min; tier 2 = every 15 min; tier 3 = hourly.
 
+# Required coverage contract. Each name must resolve to a direct source, a
+# source alias, or an explicitly named aggregate-list fallback.
+required_companies = [
+  "Google", "Microsoft", "Meta", "Apple", "Nvidia", "Salesforce",
+  "Bloomberg", "Datadog", "Adobe", "Pinterest", "LinkedIn", "Uber",
+  "Airbnb", "TikTok", "Coinbase", "Spotify", "Twitch", "Github",
+  "Cloudflare", "GitLab", "Tesla", "SpaceX", "Roblox", "Stripe",
+  "Databricks", "MongoDB", "Plaid", "Rippling", "Snowflake", "Ramp",
+  "Figma", "DoorDash", "Instacart", "Confluent", "Scale AI", "Notion",
+  "Vercel", "Palantir", "Brex", "Flexport", "Dropbox", "Samsara",
+  "CrowdStrike", "Palo Alto Networks", "OpenAI", "Netflix", "Two Sigma",
+  "Jane Street", "Twitter", "Linear", "Anthropic", "Perplexity", "Mistral",
+  "Cohere", "xAI", "Citadel / Citadel Securities",
+  "Hudson River Trading (HRT)", "Jump Trading", "Optiver", "IMC Trading",
+  "Akuna Capital", "SIG (Susquehanna)", "DRW", "D.E. Shaw",
+  "Virtu Financial", "Belvedere Trading", "Capital One", "Amazon",
+  "JP Morgan", "Amex", "IBM", "Walmart", "Visa", "PayPal", "Oracle",
+]
+
 [[greenhouse]]
 name = "Planet"
 board = "planetlabs"
@@ -31,6 +50,7 @@ group = "aero"
 name = "SpaceX"
 board = "spacex"
 group = "aero"
+aliases = ["Twitter", "xAI"]
 
 [[greenhouse]]
 name = "Varda Space"
@@ -63,11 +83,6 @@ group = "ai"
 name = "Together AI"
 board = "togetherai"
 tier = 1
-group = "ai"
-
-[[greenhouse]]
-name = "xAI"
-board = "xai"
 group = "ai"
 
 [[greenhouse]]
@@ -117,6 +132,7 @@ name = "Optiver US"
 board = "optiverus"
 tier = 1
 group = "quant"
+aliases = ["Optiver"]
 
 [[greenhouse]]
 name = "Point72 / Cubist"
@@ -370,6 +386,7 @@ name = "Hudson River Trading"
 board = "wehrtyou"
 tier = 2
 group = "quant"
+aliases = ["Hudson River Trading (HRT)"]
 
 [[greenhouse]]
 name = "Jane Street"
@@ -784,11 +801,12 @@ board = "spotify"
 tier = 2
 group = "software"
 
-[[lever]]
+[[ashby]]
 name = "Mistral AI"
-board = "mistral"
+board = "mistral.ai"
 tier = 3
 group = "ai"
+aliases = ["Mistral"]
 
 [[lever]]
 name = "Anchorage Digital"
@@ -1236,12 +1254,6 @@ board = "glean"
 tier = 3
 group = "software"
 
-[[smartrecruiters]]
-name = "Visa"
-board = "visa"
-tier = 3
-group = "software"
-
 [[rippling]]
 name = "Rippling"
 board = "rippling"
@@ -1373,6 +1385,29 @@ name = "CrowdStrike"
 host = "crowdstrike.wd5.myworkdayjobs.com"
 site = "crowdstrikecareers"
 tier = 2
+group = "software"
+
+[[workday]]
+name = "Walmart"
+host = "walmart.wd504.myworkdayjobs.com"
+site = "WalmartExternal"
+tier = 2
+group = "software"
+
+[[workday]]
+name = "Visa"
+host = "visa.wd5.myworkdayjobs.com"
+site = "Visa_Early_Careers"
+tier = 2
+group = "banks"
+
+[[workday]]
+name = "Palo Alto Networks"
+host = "paloaltonetworks.wd5.myworkdayjobs.com"
+site = "panwexternalcareers"
+max_pages = 40
+search_terms = ["intern"]
+tier = 3
 group = "software"
 
 [[workday]]
@@ -1631,18 +1666,6 @@ slug = "bloomberg"
 tier = 2
 group = "entertainment"
 
-[[citadel]]
-name = "Citadel"
-slug = "citadel"
-tier = 1
-group = "quant"
-
-[[citadel]]
-name = "Citadel Securities"
-slug = "citadelsecurities"
-tier = 1
-group = "quant"
-
 [[deshaw]]
 name = "D. E. Shaw"
 slug = "deshaw"
@@ -1673,6 +1696,30 @@ slug = "microsoft"
 tier = 1
 group = "software"
 
+# GitHub's standalone careers page currently routes applicants through the
+# Microsoft careers system. The title guard prevents unrelated Microsoft roles
+# returned by the broad Eightfold search from being labeled as GitHub.
+[[microsoft]]
+name = "GitHub"
+queries = ["GitHub"]
+required_title = "GitHub"
+tier = 2
+group = "software"
+
+[[tiktok]]
+name = "TikTok"
+tier = 1
+group = "software"
+
+# IBM's board also hosts Confluent roles. The adapter labels those rows as
+# Confluent before the internship matcher runs.
+[[ibm]]
+name = "IBM"
+related_companies = ["Confluent"]
+aliases = ["Confluent"]
+tier = 2
+group = "software"
+
 [[netflix]]
 name = "Netflix"
 slug = "netflix"
@@ -1686,6 +1733,24 @@ slug = "jpmc"
 tier = 3
 group = "banks"
 tenant = "jpmc"
+aliases = ["JP Morgan"]
+
+[[oracle]]
+name = "American Express"
+tenant = "egug.fa.us2.oraclecloud.com"
+site = "CX_1"
+public_url_template = "https://careers.americanexpress.com/en/sites/CX_1/job/{id}"
+aliases = ["Amex"]
+tier = 2
+group = "banks"
+
+[[oracle]]
+name = "Oracle"
+tenant = "eeho.fa.us2.oraclecloud.com"
+site = "CX_45001"
+public_url_template = "https://careers.oracle.com/en/sites/jobsearch/job/{id}"
+tier = 2
+group = "software"
 
 [[shopify]]
 name = "Shopify"
@@ -1777,10 +1842,12 @@ group = "software"
 [[list]]
 name = "Simplify Summer 2027 list"
 urls = ["https://raw.githubusercontent.com/SimplifyJobs/Summer2027-Internships/dev/.github/scripts/listings.json", "https://raw.githubusercontent.com/SimplifyJobs/Summer2027-Internships/main/.github/scripts/listings.json"]
+tracked_companies = ["Tesla", "Citadel / Citadel Securities", "Confluent", "xAI"]
 
 [[list]]
 name = "vanshb03 Summer 2027 list"
 urls = ["https://raw.githubusercontent.com/vanshb03/Summer2027-Internships/dev/.github/scripts/listings.json"]
+tracked_companies = ["Tesla", "Citadel / Citadel Securities", "Confluent", "xAI"]
 
 [[getro]]
 name = "Space Capital job board"

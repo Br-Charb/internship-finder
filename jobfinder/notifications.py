@@ -58,6 +58,40 @@ def normalize_company(value: str) -> str:
     return " ".join(re.findall(r"[a-z0-9]+", value))
 
 
+# Posting labels (normalized) that differ from the name members subscribe to.
+# Mostly spellings used by the aggregate GitHub lists.
+COMPANY_LABEL_ALIASES = {
+    "akuna capital oci": "Akuna Capital",
+    "akuna capital university": "Akuna Capital",
+    "amazon com services llc": "Amazon",
+    "amazon development center u s inc b02": "Amazon",
+    "amex": "American Express",
+    "citadel": "Citadel / Citadel Securities",
+    "citadel securities": "Citadel / Citadel Securities",
+    "de shaw": "D. E. Shaw",
+    "hudson river trading hrt": "Hudson River Trading",
+    "imc": "IMC Trading",
+    "jp morgan": "JPMorgan Chase",
+    "jp morgan chase": "JPMorgan Chase",
+    "jump trading group": "Jump Trading",
+    "mistral": "Mistral AI",
+    "optiver": "Optiver US",
+    "palantir technologies": "Palantir",
+    "susquehanna": "SIG (Susquehanna)",
+    "susquehanna international group": "SIG (Susquehanna)",
+    "susquehanna international group sig": "SIG (Susquehanna)",
+    "susquehanna investment group": "SIG (Susquehanna)",
+    "twitter": "xAI",
+    "virtu": "Virtu Financial",
+    "x corp": "xAI",
+}
+
+
+def canonical_company(value: str) -> str:
+    """Map a posting's company label to the name used by subscriptions."""
+    return COMPANY_LABEL_ALIASES.get(normalize_company(value), value)
+
+
 def notification_role_key(guild_id: str, category: str, company: str) -> str:
     identity = normalize_company(company)
     digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:24]
@@ -91,10 +125,19 @@ def load_company_names(sources_file: Path) -> list[str]:
     config = tomllib.loads(sources_file.read_text(encoding="utf-8"))
     names: dict[str, str] = {}
     for section, entries in config.items():
-        if section in NON_COMPANY_SOURCE_SECTIONS or not isinstance(entries, list):
+        if not isinstance(entries, list):
             continue
         for entry in entries:
             if not isinstance(entry, dict):
+                continue
+            if section == "list":
+                for tracked_name in entry.get("tracked_companies", []):
+                    tracked_name = str(tracked_name).strip()
+                    identity = normalize_company(tracked_name)
+                    if tracked_name and identity:
+                        names.setdefault(identity, tracked_name)
+                continue
+            if section in NON_COMPANY_SOURCE_SECTIONS:
                 continue
             name = str(entry.get("name") or "").strip()
             identity = normalize_company(name)
